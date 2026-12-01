@@ -1,13 +1,18 @@
 // web/export.js — 文本转音频下载：选书、选范围和声音，后台转成 MP3（可带字幕），做好了下载
 //
 // 入口：书库页的「文本转音频下载」、每本书「⋯」里的「转成音频下载」、朗读页播放条的「下载音频」。
+// 声音有三种：微软 Edge、本地离线（Kokoro）、本机 Ming（Mac 离线，没装时在这里直接下载安装）。
+
+import { mingBox, wireMing } from './ming.js'
 
 /**
  * @param {object} d panel.js 给的：api, esc, toast, $, S, local, openSheet, closeSheet, currentVoice()
  */
 export function initExport(d) {
   const { api, esc, $, S, openSheet, closeSheet } = d
-  const ENGINE = { edge: '微软 Edge（最自然，要联网）', kokoro: '本地离线（不联网）' }
+  const ENGINE = { edge: '微软 Edge（最自然，要联网）', kokoro: '本地离线（不联网）', ming: 'Mac 本机 Ming（离线）' }
+  const readyOf = (st, e) => (e === 'edge' ? st.edge.ready : e === 'kokoro' ? st.kokoro.ready : Boolean(st.ming && st.ming.ready))
+  let stopMing = null
   const dur = (s) => {
     s = Math.round(s || 0)
     const h = Math.floor(s / 3600)
@@ -60,7 +65,7 @@ export function initExport(d) {
       return chs.map((c, k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${k + 1}. ${esc(c.title.length > 24 ? c.title.slice(0, 23) + '…' : c.title)}</option>`).join('')
     }
     function voiceOptions() {
-      const list = engine === 'edge' ? voices.edge.voices : voices.kokoro.voices
+      const list = engine === 'edge' ? voices.edge.voices : engine === 'kokoro' ? voices.kokoro.voices : (voices.ming && voices.ming.voices) || []
       return list.map(v => `<option value="${esc(v.id)}" ${v.id === voice ? 'selected' : ''}>${esc(v.label)}</option>`).join('')
     }
 
@@ -68,7 +73,8 @@ export function initExport(d) {
       const box = $('#ex')
       if (!box) return
       const whole = opt.from === 0 && opt.to === chs.length - 1
-      const ready = engine === 'edge' ? status.edge.ready : status.kokoro.ready
+      const ready = readyOf(status, engine)
+      if (stopMing) { stopMing(); stopMing = null }
       box.innerHTML = `
         <div class="field"><label>转哪些</label>
           <div class="row">
@@ -79,10 +85,11 @@ export function initExport(d) {
           <div class="row" style="margin-top:4px"><span class="faint">到</span><select class="input grow" id="x-to">${chapterOptions(opt.to)}</select></div>` : ''}
         </div>
         <div class="field"><label>用什么声音</label>
-          <div class="seg-tabs">${['edge', 'kokoro'].map(e => `<button data-eng="${e}" class="${e === engine ? 'on' : ''}">${ENGINE[e]}</button>`).join('')}</div>
+          <div class="seg-tabs">${['edge', 'kokoro', 'ming'].map(e => `<button data-eng="${e}" class="${e === engine ? 'on' : ''}">${ENGINE[e]}</button>`).join('')}</div>
           ${ready ? `<div class="row"><select class="input grow" id="x-voice">${voiceOptions()}</select><button class="btn" id="x-try">试听</button></div>`
+            : engine === 'ming' ? `<div id="x-ming" data-installing="${status.ming && status.ming.installing ? 1 : 0}">${mingBox(status.ming)}</div>`
             : `<p class="note" style="margin:0">${engine === 'edge' ? 'Edge 语音组件还没装好（插件会自动装，稍等一下再打开这里）。' : '本地离线语音要先下载模型：在朗读页的「声音 → 本地离线」里下载。'}</p>`}
-          <p class="note" style="margin:4px 0 0">浏览器朗读的声音在你自己的设备上，存不成文件，所以这里只有这两种。</p>
+          <p class="note" style="margin:4px 0 0">浏览器朗读的声音在你自己的设备上，存不成文件，所以这里只有这三种。</p>
         </div>
         <div class="field"><label>做成</label>
           <label class="radio"><input type="radio" name="x-split" value="one" ${opt.split === 'one' ? 'checked' : ''}> 一个 MP3（${chs.length > 1 ? '章与章之间停 1.5 秒' : '整篇'}）</label>
@@ -110,8 +117,17 @@ export function initExport(d) {
       for (const r of box.querySelectorAll('[name="x-split"]')) r.onchange = () => { opt.split = r.value; d.local.set('exportSplit', opt.split) }
       $('#x-subs').onchange = (e) => { opt.subs = e.target.checked; d.local.set('exportSubs', opt.subs) }
       $('#x-go').onclick = start
+      const mingEl = $('#x-ming')
+      if (mingEl) stopMing = wireMing(mingEl, { api, onChange: refreshStatus, toast: d.toast })
       estimate()
       jobsDraw()
+    }
+
+    /** 本机 Ming 的安装进度、装好：重新取状态再画 */
+    async function refreshStatus() {
+      try { status = await api('status') } catch { /* 下次再说 */ }
+      if (!status.ming || !status.ming.installing) { try { voices = await api('voices') } catch { /* 用旧的 */ } }
+      draw()
     }
 
     async function estimate() {

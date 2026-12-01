@@ -5,6 +5,7 @@
 import { createPlayer } from './player.js'
 import { initTalk } from './talk.js'
 import { initExport } from './export.js'
+import { mingBox, wireMing } from './ming.js'
 
 const $ = sel => document.querySelector(sel)
 const app = $('#app')
@@ -52,7 +53,7 @@ const ICON = {
 
 const RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5]
 const SLEEPS = [[0, '不定时'], [15, '15 分钟'], [30, '30 分钟'], [45, '45 分钟'], [60, '1 小时'], [90, '1.5 小时'], [-1, '读完本章']]
-const ENGINE_LABEL = { browser: '浏览器朗读', edge: '微软 Edge', kokoro: '本地离线' }
+const ENGINE_LABEL = { browser: '浏览器朗读', edge: '微软 Edge', kokoro: '本地离线', ming: 'Mac 本机 Ming' }
 
 // ———————————————————— 全局状态 ————————————————————
 
@@ -478,6 +479,7 @@ function currentVoice() {
   let engine = s.engine || (S.status && S.status.edge && S.status.edge.ready ? 'edge' : 'browser')
   if (engine === 'kokoro' && !(S.status && S.status.kokoro && S.status.kokoro.ready)) engine = 'browser'
   if (engine === 'edge' && !(S.status && S.status.edge && S.status.edge.ready)) engine = 'browser'
+  if (engine === 'ming' && !(S.status && S.status.ming && S.status.ming.ready)) engine = 'browser'
   let voice = s.voices[engine] || ''
   if (engine === 'browser') {
     const list = player.browserVoices()
@@ -493,6 +495,7 @@ function currentVoice() {
     }
   }
   if (engine === 'edge' && !voice) voice = bookLang() === 'zh' ? 'zh-CN-YunxiNeural' : 'en-US-AndrewNeural'
+  if (engine === 'ming' && !voice) voice = '灵小雅'
   if (engine === 'kokoro' && !voice) voice = 'f01'
   return { engine, voice }
 }
@@ -744,6 +747,7 @@ function openSleep() {
 async function openVoice() {
   const { engine } = currentVoice()
   let tab = engine
+  let stopMing = null
   let showAll = false
   openSheet('声音', '<div class="empty">正在读声音列表…</div>', async () => {
     try { [S.voices, S.status] = await Promise.all([api('voices'), api('status')]) } catch (e) { $('#sheet-body').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return }
@@ -766,7 +770,7 @@ async function openVoice() {
     const body = $('#sheet-body')
     if (!body) return
     const active = currentVoice()
-    const tabs = ['browser', 'edge', 'kokoro'].map(e => `<button data-tab="${e}" class="${e === tab ? 'on' : ''}">${ENGINE_LABEL[e]}${e === active.engine ? ' ✓' : ''}</button>`).join('')
+    const tabs = ['browser', 'edge', 'kokoro', 'ming'].map(e => `<button data-tab="${e}" class="${e === tab ? 'on' : ''}">${ENGINE_LABEL[e]}${e === active.engine ? ' ✓' : ''}</button>`).join('')
     let inner = ''
     if (tab === 'browser') {
       const list = player.browserVoices()
@@ -791,7 +795,14 @@ async function openVoice() {
         <p class="note">最自然的中文朗读。要联网：文字会发到微软的服务器合成。这不是微软公开的正式接口，可能哪天失效；失效时先点「更新 Edge 语音组件」。</p>`
         : e.error ? `<p class="note" style="color:var(--bad)">${esc(e.error)}</p><div class="row"><button class="btn primary" id="v-inst">重试安装</button></div>
         <p class="note">Edge 语音组件是开源的 edge-tts，插件会自己装在 ~/.dsh/dsh-audiobook 里，不需要管理员权限。</p>`
-        : `<p class="note">正在自动安装 Edge 语音组件（开源的 edge-tts，装在插件自己的目录里），一般几秒到一分钟。装好就能用，不用做任何事。</p><div class="bar"><i style="width:60%"></i></div>`    } else {
+        : `<p class="note">正在自动安装 Edge 语音组件（开源的 edge-tts，装在插件自己的目录里），一般几秒到一分钟。装好就能用，不用做任何事。</p><div class="bar"><i style="width:60%"></i></div>`    } else if (tab === 'ming') {
+      const m = S.status.ming || {}
+      inner = m.ready && S.voices.ming ? `<div class="field"><label>本机 Ming（Mac 离线，十几个中文男女声）</label>
+        <select class="input" id="v-sel">${S.voices.ming.voices.map(v => `<option value="${esc(v.id)}" ${active.engine === 'ming' && v.id === active.voice ? 'selected' : ''}>${esc(v.label)}</option>`).join('')}</select></div>
+        <div class="row"><button class="btn primary" id="v-use">用这个声音</button></div>
+        <p class="note">在这台 Mac 上合成，不联网、不上传文字。听感比微软 Edge 更像真人朗读，第一段要等模型加载约 10 秒。</p>`
+        : `<div id="v-ming" data-installing="${m.installing ? 1 : 0}">${mingBox(m)}</div>`
+    } else {
       const k = S.status.kokoro || {}
       const d = k.download
       inner = k.ready ? `<div class="field"><label>本地离线中文语音（Kokoro，100 个声音）</label>
@@ -802,8 +813,12 @@ async function openVoice() {
         : `<p class="note">要先下载本地中文语音模型（Kokoro，约 147 MB，从 GitHub 下载）。下好之后完全离线，文字不出这台电脑。${d && d.error ? `<br><span style="color:var(--bad)">${esc(d.error)}</span>` : ''}</p>
         <div class="row"><button class="btn primary" id="v-dl">下载模型</button></div>`
     }
+    stopMing && stopMing()
+    stopMing = null
     body.innerHTML = `<div class="seg-tabs">${tabs}</div>${inner}`
     for (const b of body.querySelectorAll('[data-tab]')) b.onclick = () => { tab = b.dataset.tab; draw() }
+    const mingEl = $('#v-ming')
+    if (mingEl) stopMing = wireMing(mingEl, { api, toast, onChange: async () => { try { [S.status, S.voices] = await Promise.all([api('status'), api('voices')]) } catch { /* 用旧的 */ } draw(); renderTools() } })
     const all = $('#v-all')
     if (all) all.onchange = () => { showAll = all.checked; draw() }
     const use = $('#v-use')

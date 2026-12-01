@@ -68,6 +68,7 @@
     "bin",
     "lib",
     "plugin",
+    "python",
     "web",
     "README.md",
     "LICENSE"

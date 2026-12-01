@@ -308,7 +308,7 @@ function exportTools(exporter) {
       id: { type: 'string', description: '书的编号（省略就是最近听的那本）' },
       from: { type: 'integer', description: '从第几章开始（从 1 数，省略就是第 1 章）' },
       to: { type: 'integer', description: '到第几章（含，省略就是最后一章）' },
-      engine: { type: 'string', enum: ['edge', 'kokoro'], description: '默认 edge' },
+      engine: { type: 'string', enum: ['edge', 'kokoro', 'ming'], description: '默认 edge；ming 是 Mac 本机离线（Apple 芯片）' },
       voice: { type: 'string', description: '声音编号（省略就用设置里选的）' },
       split: { type: 'string', enum: ['one', 'chapter'], description: 'one：合成一个 MP3（默认）；chapter：每章一个，打成 ZIP' },
     }),

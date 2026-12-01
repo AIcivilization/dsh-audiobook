@@ -132,3 +132,27 @@ test('AI 添加：找表单 → 真去搜一次验证；有人机验证的说清
     await assert.rejects(discoverSearch('ftp://x'), /http/)
   } finally { globalThis.fetch = prev }
 })
+
+// ———————————————————— 本机 Ming ————————————————————
+
+test('本机 Ming：WAV 头写对；没装时导出说清楚去哪下载；声音表是完整的', async () => {
+  process.env.DSH_AUDIOBOOK_NO_SHARED_MING = '1' // 不借别的插件装好的模型
+  const { writePcmWav } = await import('../lib/ming-synth.js')
+  const { MING_VOICES, findMing } = await import('../lib/ming.js')
+  const out = join(home, 'ming.wav')
+  const pcm = Buffer.alloc(44100 * 2) // 1 秒
+  await writePcmWav(out, pcm, 44100)
+  const wav = readFileSync(out)
+  assert.equal(wav.toString('ascii', 0, 4), 'RIFF')
+  assert.equal(wav.readUInt32LE(24), 44100)
+  assert.equal(wavDuration(wav), 1)
+  assert.equal(findMing(), null)
+  assert.ok(MING_VOICES.length >= 10 && MING_VOICES.some(v => v.id === '灵小雅'))
+  const { createExporter: ce } = await import('../lib/exporter.js')
+  const { importDocument: imp } = await import('../lib/importer.js')
+  const f = join(home, 'ming-book.txt')
+  await writeFile(f, '第一章 测试\n这是一句话。')
+  const b = await imp(f)
+  const ex = ce({ speech: { make: async () => '' }, ffmpeg: () => null })
+  await assert.rejects(ex.start(b.id, { engine: 'ming', voice: '灵小雅' }), /还没装本机 Ming/)
+})
