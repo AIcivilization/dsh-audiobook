@@ -5,7 +5,7 @@
 // Key 只存在服务器上，网页只看得到末四位。
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
-const ORDER = ['siliconflow', 'openai', 'elevenlabs', 'azure', 'custom']
+const ORDER = ['mimo', 'siliconflow', 'openai', 'elevenlabs', 'azure', 'custom']
 const OTHER = '__other__'
 
 /**
@@ -27,7 +27,7 @@ export async function wireCloud(root, o) {
   try { data = await o.api('cloud') } catch (e) { root.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return }
   const activeConn = o.active.engine === 'cloud' ? o.active.voice.split(':')[0] : ''
   conn = data.conns.some(c => c.id === activeConn) ? activeConn : (data.conns[0] || {}).id || ''
-  if (!data.conns.length) form = { provider: 'siliconflow' }
+  if (!data.conns.length) form = { provider: 'mimo' }
   draw()
 
   async function loadVoices(id, fresh) {
@@ -70,14 +70,14 @@ export async function wireCloud(root, o) {
       if (!v) { o.toast('先填声音编号'); return }
       await o.onUse(`${conn}:${v}`)
     }
-    root.querySelector('#c-add').onclick = () => { form = { provider: 'siliconflow' }; draw() }
+    root.querySelector('#c-add').onclick = () => { form = { provider: 'mimo' }; draw() }
     root.querySelector('#c-edit').onclick = () => { form = { ...c }; draw() }
     root.querySelector('#c-reload')?.addEventListener('click', () => { voices.delete(conn); draw(); loadVoices(conn, true) })
     root.querySelector('#c-del').onclick = async () => {
       if (!confirm(`删除「${c.name}」这个 API Key？用它合成好的缓存不会马上删，以后会自动清掉。`)) return
       try { data.conns = (await o.api('cloud/delete', { id: conn })).conns } catch (e) { o.toast(e.message); return }
       conn = (data.conns[0] || {}).id || ''
-      if (!data.conns.length) form = { provider: 'siliconflow' }
+      if (!data.conns.length) form = { provider: 'mimo' }
       await o.onChanged()
       draw()
     }
@@ -92,7 +92,7 @@ export async function wireCloud(root, o) {
     root.innerHTML = `
       ${data.conns.length || editing ? `<p class="note" style="margin-top:0"><button class="link-btn" id="f-back">← 返回</button></p>` : '<p class="note" style="margin-top:0">用你自己在别家语音服务申请的 API Key 朗读、转音频。</p>'}
       <div class="field"><label>服务商</label>
-        <div class="seg-tabs">${ORDER.map(p => `<button data-p="${p}" class="${p === form.provider ? 'on' : ''}">${esc(data.providers[p].short || data.providers[p].name)}</button>`).join('')}</div></div>
+        <div class="seg-tabs" style="flex-wrap:wrap">${ORDER.map(p => `<button data-p="${p}" class="${p === form.provider ? 'on' : ''}" style="flex:1 1 30%;white-space:nowrap">${esc(data.providers[p].short || data.providers[p].name)}</button>`).join('')}</div></div>
       <p class="note">${esc(P.note)}${P.keyUrl ? ` <a href="${esc(P.keyUrl)}" target="_blank" rel="noopener noreferrer">去拿 Key ↗</a>` : ''}</p>
       ${field('f-key', `API Key${P.key === 'optional' ? '（可以不填）' : ''}`, `<input class="input" id="f-key" type="password" autocomplete="off" spellcheck="false" value="${val('key')}" placeholder="${editing && form.keyHint ? `留空 = 不改（现在是 ${esc(form.keyHint)}）` : '粘贴到这里'}">`, 'Key 只存在运行插件的这台电脑上，网页里只显示末四位。')}
       ${P.region ? field('f-region', '区域', `<input class="input" id="f-region" value="${val('region')}" placeholder="例如 eastasia、eastus">`) : ''}

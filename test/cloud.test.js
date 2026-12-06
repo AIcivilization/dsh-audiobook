@@ -21,7 +21,8 @@ const fake = createServer((req, res) => {
   let raw = ''
   req.on('data', c => { raw += c })
   req.on('end', () => {
-    seen.push({ url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null })
+    seen.push({ url: req.url, auth: req.headers.authorization, apiKey: req.headers['api-key'], body: raw ? JSON.parse(raw) : null })
+    if (req.url === '/v1/chat/completions') return mimo(req, res)
     if (req.headers.authorization !== 'Bearer good') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"message":"Incorrect API key"}}') }
     if (req.url === '/v1/audio/voices') { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"voices":["zf_xiaoxiao","zm_yunxi"]}') }
     const { voice } = JSON.parse(raw)
@@ -32,6 +33,23 @@ const fake = createServer((req, res) => {
     res.end(MP3)
   })
 })
+/** 假的小米 MiMo：api-key 头；回 base64 的 WAV（32 位浮点、双声道、流式头里长度是 0xFFFFFFFF） */
+function floatWav(frames, rate = 24000) {
+  const head = Buffer.alloc(44)
+  head.write('RIFF', 0); head.writeUInt32LE(0xffffffff, 4); head.write('WAVE', 8)
+  head.write('fmt ', 12); head.writeUInt32LE(16, 16); head.writeUInt16LE(3, 20); head.writeUInt16LE(2, 22)
+  head.writeUInt32LE(rate, 24); head.writeUInt32LE(rate * 8, 28); head.writeUInt16LE(8, 32); head.writeUInt16LE(32, 34)
+  head.write('data', 36); head.writeUInt32LE(0xffffffff, 40)
+  const data = Buffer.alloc(frames * 8)
+  for (let i = 0; i < frames * 2; i++) data.writeFloatLE(0.5, i * 4)
+  return Buffer.concat([head, data])
+}
+function mimo(req, res) {
+  if (req.headers['api-key'] !== 'mimo-good') { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":{"message":"Invalid API Key"}}') }
+  res.writeHead(200, { 'content-type': 'application/json' })
+  res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', audio: { data: floatWav(2400).toString('base64') } } }] }))
+}
+
 let BASE
 before(async () => {
   await new Promise(r => fake.listen(0, '127.0.0.1', r))
@@ -136,4 +154,32 @@ test('接口：添加前先试一次，试不通不存；网页拿到的没有 K
     assert.equal(s.voices.cloud, '')
     assert.equal((await (await fetch(url('status'))).json()).cloud.ready, false)
   } finally { srv.close() }
+})
+
+test('小米 MiMo：api-key 头、chat/completions 格式；不标准的 WAV 理成 16 位单声道；Key 不对提醒要普通 API Key', async () => {
+  const { wavDuration } = await import('../lib/exporter.js')
+  const c = await cloud.saveConn(cloud.normalizeConn({ provider: 'mimo', key: 'mimo-good', baseUrl: BASE }))
+  assert.equal(c.model, 'mimo-v2.5-tts')
+  assert.equal(c.name, '小米 MiMo')
+  assert.ok((await cloud.connVoices(c)).some(v => v.id === '冰糖'))
+  const out = join(home, 'mimo')
+  assert.equal(await cloud.cloudSpeak(`${c.id}:冰糖`, '你好', out), '.wav')
+  const last = seen.at(-1)
+  assert.equal(last.apiKey, 'mimo-good')
+  assert.equal(last.auth, undefined, 'MiMo 的 Key 放在 api-key 头里')
+  assert.deepEqual(last.body, { model: 'mimo-v2.5-tts', messages: [{ role: 'assistant', content: '你好' }], audio: { format: 'wav', voice: '冰糖' }, stream: false })
+  const wav = readFileSync(out + '.wav')
+  assert.equal(wav.readUInt16LE(20), 1, 'PCM')
+  assert.equal(wav.readUInt16LE(22), 1, '单声道')
+  assert.equal(wav.readUInt16LE(34), 16, '16 位')
+  assert.equal(wav.readUInt32LE(40), 2400 * 2, '长度写实')
+  assert.equal(wavDuration(wav), 0.1)
+  assert.equal(wav.readInt16LE(44), Math.round(0.5 * 32767))
+  // 朗读走 speech：WAV（没有 ffmpeg 时）照样缓存
+  const speech = createSpeech({ ffmpeg: () => null })
+  try { assert.match(await speech.say('第二句。', 'cloud', `${c.id}:茉莉`), /\.wav$/) } finally { speech.stop() }
+  const bad = await cloud.saveConn({ ...c, id: '', key: 'token-plan' })
+  await assert.rejects(cloud.cloudSpeak(`${bad.id}:冰糖`, '你好', out), /API Key 不对.*Token Plan 的 Key 不行/)
+  await cloud.deleteConn(c.id)
+  await cloud.deleteConn(bad.id)
 })
