@@ -303,12 +303,12 @@ function exportTools(exporter) {
   return [{
     name: 'audiobook_export',
     description: '把「搜书听」书架里的一本书（或其中几章）转成音频文件（MP3，可附带 LRC / SRT 字幕），在后台生成，做好后在右侧栏「下载音频」里下载。' +
-      '用微软 Edge 或本地离线语音（浏览器朗读的声音没法存成文件）。整本长篇要十几分钟到一两个小时。',
+      '用微软 Edge、本地离线、本机 Ming 或用户自己添加的 API 语音（浏览器朗读的声音没法存成文件）。整本长篇要十几分钟到一两个小时。',
     parameters: params({
       id: { type: 'string', description: '书的编号（省略就是最近听的那本）' },
       from: { type: 'integer', description: '从第几章开始（从 1 数，省略就是第 1 章）' },
       to: { type: 'integer', description: '到第几章（含，省略就是最后一章）' },
-      engine: { type: 'string', enum: ['edge', 'kokoro', 'ming'], description: '默认 edge；ming 是 Mac 本机离线（Apple 芯片）' },
+      engine: { type: 'string', enum: ['edge', 'kokoro', 'ming', 'cloud'], description: '默认 edge；ming 是 Mac 本机离线（Apple 芯片）；cloud 是用户在「声音 → API 语音」里用自己的 API Key 添加的语音（OpenAI、硅基流动、ElevenLabs 等），声音用设置里选的' },
       voice: { type: 'string', description: '声音编号（省略就用设置里选的）' },
       split: { type: 'string', enum: ['one', 'chapter'], description: 'one：合成一个 MP3（默认）；chapter：每章一个，打成 ZIP' },
     }),
@@ -318,8 +318,10 @@ function exportTools(exporter) {
     },
     async execute(args) {
       const book = await pickBook(args.id)
-      const engine = args.engine === 'kokoro' ? 'kokoro' : 'edge'
-      const voice = typeof args.voice === 'string' && args.voice ? args.voice : ((await getSettings()).voices[engine] || (engine === 'edge' ? 'zh-CN-YunxiNeural' : 'f01'))
+      const engine = ['kokoro', 'ming', 'cloud'].includes(args.engine) ? args.engine : 'edge'
+      const fallback = { edge: 'zh-CN-YunxiNeural', kokoro: 'f01', ming: '灵小雅', cloud: '' }
+      const voice = typeof args.voice === 'string' && args.voice ? args.voice : ((await getSettings()).voices[engine] || fallback[engine])
+      if (engine === 'cloud' && !voice) throw new Error('还没选 API 语音：先在右侧栏「声音 → API 语音」里添加 API Key、选一个声音')
       const from = Math.max(1, Number.parseInt(args.from, 10) || 1) - 1
       const to = (Number.parseInt(args.to, 10) || book.chapters.length) - 1
       return plain(await exporter.start(book.id, { from, to, engine, voice, split: args.split === 'chapter' ? 'chapter' : 'one', subs: true }))

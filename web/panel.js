@@ -6,6 +6,7 @@ import { createPlayer } from './player.js'
 import { initTalk } from './talk.js'
 import { initExport } from './export.js'
 import { mingBox, wireMing } from './ming.js'
+import { wireCloud } from './cloud.js'
 
 const $ = sel => document.querySelector(sel)
 const app = $('#app')
@@ -53,7 +54,7 @@ const ICON = {
 
 const RATES = [0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5]
 const SLEEPS = [[0, '不定时'], [15, '15 分钟'], [30, '30 分钟'], [45, '45 分钟'], [60, '1 小时'], [90, '1.5 小时'], [-1, '读完本章']]
-const ENGINE_LABEL = { browser: '浏览器朗读', edge: '微软 Edge', kokoro: '本地离线', ming: 'Mac 本机 Ming' }
+const ENGINE_LABEL = { browser: '浏览器朗读', edge: '微软 Edge', kokoro: '本地离线', ming: 'Mac 本机 Ming', cloud: 'API 语音' }
 
 // ———————————————————— 全局状态 ————————————————————
 
@@ -480,6 +481,7 @@ function currentVoice() {
   if (engine === 'kokoro' && !(S.status && S.status.kokoro && S.status.kokoro.ready)) engine = 'browser'
   if (engine === 'edge' && !(S.status && S.status.edge && S.status.edge.ready)) engine = 'browser'
   if (engine === 'ming' && !(S.status && S.status.ming && S.status.ming.ready)) engine = 'browser'
+  if (engine === 'cloud' && !(S.status && S.status.cloud && S.status.cloud.ready)) engine = 'browser'
   let voice = s.voices[engine] || ''
   if (engine === 'browser') {
     const list = player.browserVoices()
@@ -496,6 +498,8 @@ function currentVoice() {
   }
   if (engine === 'edge' && !voice) voice = bookLang() === 'zh' ? 'zh-CN-YunxiNeural' : 'en-US-AndrewNeural'
   if (engine === 'ming' && !voice) voice = '灵小雅'
+  // API 语音：选的那个 Key 删了（或没选过）就用第一个 Key 的默认声音
+  if (engine === 'cloud' && (!voice || !S.status.cloud.ids.includes(voice.split(':')[0]))) voice = S.status.cloud.first
   if (engine === 'kokoro' && !voice) voice = 'f01'
   return { engine, voice }
 }
@@ -770,7 +774,7 @@ async function openVoice() {
     const body = $('#sheet-body')
     if (!body) return
     const active = currentVoice()
-    const tabs = ['browser', 'edge', 'kokoro', 'ming'].map(e => `<button data-tab="${e}" class="${e === tab ? 'on' : ''}">${ENGINE_LABEL[e]}${e === active.engine ? ' ✓' : ''}</button>`).join('')
+    const tabs = ['browser', 'edge', 'kokoro', 'ming', 'cloud'].map(e => `<button data-tab="${e}" class="${e === tab ? 'on' : ''}">${ENGINE_LABEL[e]}${e === active.engine ? ' ✓' : ''}</button>`).join('')
     let inner = ''
     if (tab === 'browser') {
       const list = player.browserVoices()
@@ -802,6 +806,8 @@ async function openVoice() {
         <div class="row"><button class="btn primary" id="v-use">用这个声音</button></div>
         <p class="note">在这台 Mac 上合成，不联网、不上传文字。听感比微软 Edge 更像真人朗读，第一段要等模型加载约 10 秒。</p>`
         : `<div id="v-ming" data-installing="${m.installing ? 1 : 0}">${mingBox(m)}</div>`
+    } else if (tab === 'cloud') {
+      inner = '<div id="v-cloud"></div>'
     } else {
       const k = S.status.kokoro || {}
       const d = k.download
@@ -819,6 +825,14 @@ async function openVoice() {
     for (const b of body.querySelectorAll('[data-tab]')) b.onclick = () => { tab = b.dataset.tab; draw() }
     const mingEl = $('#v-ming')
     if (mingEl) stopMing = wireMing(mingEl, { api, toast, onChange: async () => { try { [S.status, S.voices] = await Promise.all([api('status'), api('voices')]) } catch { /* 用旧的 */ } draw(); renderTools() } })
+    const cloudEl = $('#v-cloud')
+    if (cloudEl) {
+      wireCloud(cloudEl, {
+        api, toast, active,
+        onChanged: async () => { try { S.status = await api('status') } catch { /* 用旧的 */ } renderTools() },
+        onUse: async (voice) => { await choose('cloud', voice); sample('cloud') },
+      })
+    }
     const all = $('#v-all')
     if (all) all.onchange = () => { showAll = all.checked; draw() }
     const use = $('#v-use')

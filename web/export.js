@@ -1,7 +1,7 @@
 // web/export.js — 文本转音频下载：选书、选范围和声音，后台转成 MP3（可带字幕），做好了下载
 //
 // 入口：书库页的「文本转音频下载」、每本书「⋯」里的「转成音频下载」、朗读页播放条的「下载音频」。
-// 声音有三种：微软 Edge、本地离线（Kokoro）、本机 Ming（Mac 离线，没装时在这里直接下载安装）。
+// 声音有四种：微软 Edge、本地离线（Kokoro）、本机 Ming（Mac 离线，没装时在这里直接下载安装）、API 语音（自己的 Key）。
 
 import { mingBox, wireMing } from './ming.js'
 
@@ -10,8 +10,8 @@ import { mingBox, wireMing } from './ming.js'
  */
 export function initExport(d) {
   const { api, esc, $, S, openSheet, closeSheet } = d
-  const ENGINE = { edge: '微软 Edge（最自然，要联网）', kokoro: '本地离线（不联网）', ming: 'Mac 本机 Ming（离线）' }
-  const readyOf = (st, e) => (e === 'edge' ? st.edge.ready : e === 'kokoro' ? st.kokoro.ready : Boolean(st.ming && st.ming.ready))
+  const ENGINE = { edge: '微软 Edge（最自然，要联网）', kokoro: '本地离线（不联网）', ming: 'Mac 本机 Ming（离线）', cloud: 'API 语音（自己的 Key）' }
+  const readyOf = (st, e) => (e === 'edge' ? st.edge.ready : e === 'kokoro' ? st.kokoro.ready : e === 'cloud' ? Boolean(st.cloud && st.cloud.ready) : Boolean(st.ming && st.ming.ready))
   let stopMing = null
   const dur = (s) => {
     s = Math.round(s || 0)
@@ -52,8 +52,9 @@ export function initExport(d) {
     const curCh = reading ? chs.reduce((a, c, k) => (c.seg <= d.playerSeg() ? k : a), 0) : 0
     // 默认声音：正在用的服务器语音；用的是浏览器朗读就默认 Edge
     const cv = d.currentVoice()
-    let engine = cv.engine === 'kokoro' && status.kokoro.ready ? 'kokoro' : 'edge'
-    const pickVoice = e => (cv.engine === e ? cv.voice : settings.voices[e]) || (e === 'edge' ? 'zh-CN-YunxiNeural' : 'f01')
+    let engine = cv.engine !== 'browser' && readyOf(status, cv.engine) ? cv.engine : 'edge'
+    const FALLBACK = { edge: 'zh-CN-YunxiNeural', kokoro: 'f01', ming: '灵小雅' }
+    const pickVoice = e => (cv.engine === e ? cv.voice : settings.voices[e]) || (e === 'cloud' ? (status.cloud && status.cloud.first) || '' : FALLBACK[e])
     let voice = pickVoice(engine)
     const opt = { from: 0, to: chs.length - 1, split: d.local.get('exportSplit', 'one'), subs: d.local.get('exportSubs', true) }
     let jobs = [] // 这本书转过的
@@ -65,7 +66,9 @@ export function initExport(d) {
       return chs.map((c, k) => `<option value="${k}" ${k === sel ? 'selected' : ''}>${k + 1}. ${esc(c.title.length > 24 ? c.title.slice(0, 23) + '…' : c.title)}</option>`).join('')
     }
     function voiceOptions() {
-      const list = engine === 'edge' ? voices.edge.voices : engine === 'kokoro' ? voices.kokoro.voices : (voices.ming && voices.ming.voices) || []
+      let list = engine === 'edge' ? voices.edge.voices : engine === 'kokoro' ? voices.kokoro.voices : engine === 'cloud' ? (voices.cloud && voices.cloud.voices) || [] : (voices.ming && voices.ming.voices) || []
+      // 自己填的声音编号不在列表里：也放进去
+      if (voice && !list.some(v => v.id === voice)) list = [{ id: voice, label: engine === 'cloud' ? voice.split(':').slice(1).join(':') : voice }, ...list]
       return list.map(v => `<option value="${esc(v.id)}" ${v.id === voice ? 'selected' : ''}>${esc(v.label)}</option>`).join('')
     }
 
@@ -85,11 +88,12 @@ export function initExport(d) {
           <div class="row" style="margin-top:4px"><span class="faint">到</span><select class="input grow" id="x-to">${chapterOptions(opt.to)}</select></div>` : ''}
         </div>
         <div class="field"><label>用什么声音</label>
-          <div class="seg-tabs">${['edge', 'kokoro', 'ming'].map(e => `<button data-eng="${e}" class="${e === engine ? 'on' : ''}">${ENGINE[e]}</button>`).join('')}</div>
+          <div class="seg-tabs">${['edge', 'kokoro', 'ming', 'cloud'].map(e => `<button data-eng="${e}" class="${e === engine ? 'on' : ''}">${ENGINE[e]}</button>`).join('')}</div>
           ${ready ? `<div class="row"><select class="input grow" id="x-voice">${voiceOptions()}</select><button class="btn" id="x-try">试听</button></div>`
+            : engine === 'cloud' ? '<p class="note" style="margin:0">还没有添加 API Key：在朗读页的「声音 → API 语音」里添加（OpenAI、硅基流动、ElevenLabs、微软 Azure，或自己搭的兼容 OpenAI 接口的服务），就能用它们的声音转音频。</p>'
             : engine === 'ming' ? `<div id="x-ming" data-installing="${status.ming && status.ming.installing ? 1 : 0}">${mingBox(status.ming)}</div>`
             : `<p class="note" style="margin:0">${engine === 'edge' ? 'Edge 语音组件还没装好（插件会自动装，稍等一下再打开这里）。' : '本地离线语音要先下载模型：在朗读页的「声音 → 本地离线」里下载。'}</p>`}
-          <p class="note" style="margin:4px 0 0">浏览器朗读的声音在你自己的设备上，存不成文件，所以这里只有这三种。</p>
+          <p class="note" style="margin:4px 0 0">浏览器朗读的声音在你自己的设备上，存不成文件，所以这里没有它。${engine === 'cloud' ? ' API 语音按服务商的用量收费，整本书字数多，先转一章试试。' : ''}</p>
         </div>
         <div class="field"><label>做成</label>
           <label class="radio"><input type="radio" name="x-split" value="one" ${opt.split === 'one' ? 'checked' : ''}> 一个 MP3（${chs.length > 1 ? '章与章之间停 1.5 秒' : '整篇'}）</label>

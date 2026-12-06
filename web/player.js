@@ -9,7 +9,7 @@
 // 轮到它时直接从内存开始放，不用等网络（锁屏时等网络，iOS 可能趁这个空档把声音挂起）。
 // 语速：audio 用 playbackRate（保持音高），浏览器朗读用 utterance.rate。
 
-const SERVER = ['edge', 'kokoro', 'ming']
+const SERVER = ['edge', 'kokoro', 'ming', 'cloud']
 
 /**
  * @param {object} o
